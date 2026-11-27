@@ -5,6 +5,7 @@ import {firebaseConfig,FIREBASE_LIMIT_CONFIRMED} from './firebase-config.js';
 import {SAME_QUESTIONS,HOT_CATEGORIES,IMPOSTER_WORDS,JEOPARDY_BOARDS,WEAK_QUESTIONS} from './game-data.js';
 import {normalizeAnswer,sameScores,hotPoints,averagePoints,jeopardyPoints,winnerOfVotes,publicPlayers,validTeams,nextAlive} from './engine.js';
 import {GAME_RULES, briefingStatus} from './game-rules.js';
+import {historyList, makeUndoStep, pushUndo, undoRestoreUpdates} from './undo-history.js';
 
 const GAME_INFO={same:{name:'3 Dumme, 1 Gedanke',icon:'🧠',desc:'Den gleichen Gedanken treffen'},hot:{name:'Hotzone',icon:'🎯',desc:'Geheime Zahlen und gute Hinweise'},imp:{name:'Imposter',icon:'🕵️',desc:'Täuschen, verdächtigen, abstimmen'},jeo:{name:'Jeopardy',icon:'🏆',desc:'50 Fragen, zwei Boards, Buzzer'},weak:{name:'Der Dümmste fliegt',icon:'💔',desc:'Wissensduell mit drei Leben'}};
 const app=initializeApp(firebaseConfig);const auth=getAuth(app);const db=getDatabase(app);
@@ -16,7 +17,7 @@ const randomInt=(min,max)=>min+Math.floor(Math.random()*(max-min+1));
 const shuffle=(arr)=>[...arr].sort(()=>0.5-Math.random());
 const cap=(n,min,max)=>Math.min(max,Math.max(min,Number(n)||0));
 const humanTimer=(ms)=>{let n=Math.max(0,Math.ceil(ms/1000));return `${Math.floor(n/60)}:${String(n%60).padStart(2,'0')}`};
-const C={user:null,screen:'loading',form:{name:'',avatar:Math.floor(Math.random()*80),joinCode:new URLSearchParams(location.search).get('room')||''},room:null,meta:null,players:{},state:null,privateData:null,acks:{},answers:{},draft:{},reveals:{},connected:false,error:'',pending:false,watchers:[],roundWatchers:[],roundKey:'',actionWatcher:null,submitted:new Set(),processing:new Set(),advancing:false,groupOverrides:{},toastTimer:null,clockTimer:null,renderBusy:false,lowConnectivity:false};
+const C={user:null,screen:'loading',form:{name:'',avatar:Math.floor(Math.random()*80),joinCode:new URLSearchParams(location.search).get('room')||''},room:null,meta:null,players:{},state:null,privateData:null,acks:{},answers:{},draft:{},reveals:{},connected:false,error:'',pending:false,watchers:[],roundWatchers:[],roundKey:'',actionWatcher:null,submitted:new Set(),processing:new Set(),advancing:false,groupOverrides:{},toastTimer:null,clockTimer:null,renderBusy:false,lowConnectivity:false,undoCount:0,historyWatcher:null};
 
 function toast(msg){const el=$('toast');if(!el)return;el.textContent=String(msg);el.classList.add('open');clearTimeout(C.toastTimer);C.toastTimer=setTimeout(()=>el.classList.remove('open'),4400)}
 function errorMsg(e){const code=String(e?.code||'');console.error(e);if(FIREBASE_LIMIT_CONFIRMED)return 'Timo hat sein kostenloses Limit für die Website erreicht. Ihr könnt erst nach dem Zurücksetzen des Kontingents weiterspielen.';
@@ -41,7 +42,7 @@ function avatarSvg(index=0){const id=cap(index,0,79),skin=['#f8c9ab','#de9a76','
 return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="17" fill="${bg}"/><circle cx="53" cy="11" r="19" fill="#ffffff10"/><path d="M6 63 Q9 48 23 46 L42 46 Q55 48 58 63Z" fill="${['#294061','#5a3e68','#324b58','#583f47'][id%4]}"/><path d="M25 43h14v12H25z" fill="${skin}"/><ellipse cx="32" cy="28" rx="18" ry="21" fill="${skin}"/><ellipse cx="14" cy="29" rx="3" ry="6" fill="${skin}"/><ellipse cx="50" cy="29" rx="3" ry="6" fill="${skin}"/><path d="M14 27 Q10 6 26 8 Q42 0 51 16 L49 27 Q47 16 42 15 Q28 19 21 15 Q17 18 14 27Z" fill="${hair}"/>${fringe?`<path d="M17 13Q31 7 46 14Q42 26 28 23L20 20z" fill="${hair}"/>`:''}${v===6?`<circle cx="32" cy="7" r="9" fill="${hair}"/>`:''}<path d="M23 28h5m8 0h5" stroke="#2e2630" stroke-width="2.3" stroke-linecap="round"/>${glasses?'<path d="M21 25h11v8H21z M34 25h11v8H34z M32 28h2" stroke="#22324c" stroke-width="1.4" fill="none"/>':''}${beard?`<path d="M22 39Q32 52 42 39Q39 49 32 51Q25 49 22 39Z" fill="${hair}"/>`:''}<path d="M31 30l-1 7h4" stroke="#b17a61" stroke-width="1.3" fill="none"/><path d="M27 41 Q32 ${v%2===0?'45':'39'} 37 41" stroke="#8f4b4e" stroke-width="1.7" fill="none" stroke-linecap="round"/></svg>`}
 function avatar(index,cls=''){return `<span class="avatar ${cls}">${avatarSvg(index)}</span>`}
 function playerBadge(p){return `<div class="member ${p.uid===uid()?'self':''} ${p.online===false?'offline':''}">${avatar(p.avatar,'sm')}<div class="grow"><div class="mname">${esc(p.name)} ${p.uid===C.meta?.hostUid?'★':''}</div><small>${p.uid===uid()?'Du · ':''}${p.online===false?'Offline':'Online'}${Number(p.team)>0?' · Team '+p.team:''}</small></div><span class="ready-dot ${p.ready?'yes':''}"></span></div>`}
-function header(){const con=C.connected?'Verbunden':'Offline';return `<header class="site-header"><div class="logo"><span class="logo-mark">🎮</span><span>SPIELE<em>ABEND</em></span></div><div class="header-actions"><span class="micro-pill"><span class="status-dot ${C.connected?'on':''}"></span>${con}</span>${C.room?`<span class="micro-pill">Raum ${esc(C.room)}</span>`:''}<button class="btn ghost small" data-action="fullscreen" title="Vollbild">⛶ Vollbild</button></div></header>`}
+function header(){const con=C.connected?'Verbunden':'Offline';return `<header class="site-header"><div class="logo"><span class="logo-mark">🎮</span><span>SPIELE<em>ABEND</em></span></div><div class="header-actions"><span class="micro-pill"><span class="status-dot ${C.connected?'on':''}"></span>${con}</span>${C.room?`<span class="micro-pill">Raum ${esc(C.room)}</span>`:''}${C.room&&host()?button('undo-step','↶ Zurück','ghost small undo-button',C.undoCount>0?'title="Vorherige Host-Aktion rückgängig machen"':'disabled title="Noch kein vorheriger Spielschritt gespeichert"'):''}<button class="btn ghost small" data-action="fullscreen" title="Vollbild">⛶ Vollbild</button></div></header>`}
 function shell(content){$('app').innerHTML=`<main class="app-shell">${header()}${content}<footer class="footer">Spieleabend · Gemeinsame Spiele, keine Installation · Powered by Firebase & GitHub Pages</footer></main>`}
 function hero(title,sub){return `<div class="hero"><div class="kicker">DEIN ONLINE-SPIELEABEND</div><h1>${title}</h1><p>${sub}</p></div>`}
 function button(action,text,cls='secondary',extra=''){return `<button type="button" class="btn ${cls}" data-action="${esc(action)}" ${extra}>${text}</button>`}
@@ -143,7 +144,7 @@ return h}
 
 // ---- Echtzeit-Verbindung, Sitzungen, Lobby ----
 function rememberSession(){if(C.room&&C.user)sessionStorage.setItem('spieleabend-session',JSON.stringify({room:C.room,name:C.form.name,avatar:C.form.avatar,uid:uid()}));else sessionStorage.removeItem('spieleabend-session')}
-function unsubscribeRoom(){C.watchers.forEach(f=>{try{f()}catch{}});C.watchers=[];C.roundWatchers.forEach(f=>{try{f()}catch{}});C.roundWatchers=[];if(C.actionWatcher){C.actionWatcher();C.actionWatcher=null}C.roundKey='';C.acks={};C.answers={};C.meta=null;C.state=null;C.players={};C.privateData=null;C.room=null;C.processing.clear();C.submitted.clear();C.draft={};C.groupOverrides={}}
+function unsubscribeRoom(){if(C.historyWatcher){try{C.historyWatcher()}catch{} C.historyWatcher=null}C.undoCount=0;C.watchers.forEach(f=>{try{f()}catch{}});C.watchers=[];C.roundWatchers.forEach(f=>{try{f()}catch{}});C.roundWatchers=[];if(C.actionWatcher){C.actionWatcher();C.actionWatcher=null}C.roundKey='';C.acks={};C.answers={};C.meta=null;C.state=null;C.players={};C.privateData=null;C.room=null;C.processing.clear();C.submitted.clear();C.draft={};C.groupOverrides={}}
 async function createRoom(){if(C.pending)return;C.pending=true;try{
   let room=null;
   for(let i=0;i<15;i++){
@@ -168,7 +169,7 @@ async function joinRoom(code,{resume=false}={}){if(C.pending)return;C.pending=tr
  }catch(e){if(resume){sessionStorage.removeItem('spieleabend-session');C.screen='identity';render()}toast(errorMsg(e))}finally{C.pending=false}}
 async function enterRoom(code){unsubscribeRoom();C.room=code;C.screen='room';C.roundKey='';rememberSession();
  try{const ownOnline=path('rooms',code,'players',uid(),'online');await onDisconnect(ownOnline).set(false);
-  C.watchers.push(onValue(path('rooms',code,'meta'),v=>{C.meta=v.val();if(!C.meta||C.meta.status!=='open'){toast('Der Raum wurde geschlossen.');leaveLocal();return}syncActionListener();render()},err=>toast(errorMsg(err))));
+  C.watchers.push(onValue(path('rooms',code,'meta'),v=>{C.meta=v.val();if(!C.meta||C.meta.status!=='open'){toast('Der Raum wurde geschlossen.');leaveLocal();return}syncActionListener();syncHistoryListener();render()},err=>toast(errorMsg(err))));
   C.watchers.push(onValue(path('rooms',code,'players'),v=>{C.players=v.val()||{};render();maybeAdvance()},err=>toast(errorMsg(err))));
   C.watchers.push(onValue(path('rooms',code,'state'),v=>{const prev=C.state?.rid;const prevPhase=C.state?.phase;C.state=v.val()||null;if(prev!==C.state?.rid){C.groupOverrides={};C.draft={};}syncRoundListener();render();maybeAdvance()},err=>toast(errorMsg(err))));
   C.watchers.push(onValue(path('rooms',code,'private',uid()),v=>{C.privateData=v.val();render()},err=>toast(errorMsg(err))));
@@ -187,8 +188,69 @@ async function leaveRoom(){if(!C.room)return;const r=C.room;try{
  }catch(e){console.warn('Leave:',e)}leaveLocal()}
 async function changeHost(newId){if(!host())return;const p=C.players[newId];if(!p)return;await update(path('rooms',C.room,'meta'),{hostUid:newId});toast('Hostrolle übertragen')}
 async function takeover(){const old=C.meta.hostUid;if(C.players[old]?.online!==false)return toast('Der aktuelle Host ist noch verbunden.');try{const res=await runTransaction(path('rooms',C.room,'meta'),m=>{if(!m||m.hostUid!==old)return;return {...m,hostUid:uid()}},{applyLocally:false});if(res.committed)toast('Du bist nun Host.');else toast('Host wurde bereits übernommen.')}catch(e){toast(errorMsg(e))}}
-async function setState(s){if(!host())return;await set(path('rooms',C.room,'state'),s)}
-async function patchState(part){if(!host())return;await update(path('rooms',C.room,'state'),part)}
+// Serialised host writes: state and its previous snapshot are persisted atomically.
+// This uses existing host-only vault permissions; no Firebase rule changes required.
+let hostWriteQueue=Promise.resolve();
+function enqueueHostWrite(task){
+ const op=hostWriteQueue.then(task);
+ hostWriteQueue=op.catch(e=>console.warn('Host update:',e));
+ return op;
+}
+async function commitHostState(part,{replace=false,extra={}}={}){
+ if(!host()||!C.room)return;
+ const room=C.room;
+ return enqueueHostWrite(async()=>{
+   if(!host()||C.room!==room)throw new Error('Hostrolle oder Raum hat gewechselt.');
+   const [oldStateSnap,vaultSnap]=await Promise.all([
+     get(path('rooms',room,'state')),get(path('rooms',room,'vault'))
+   ]);
+   const oldState=oldStateSnap.val();if(!oldState)throw new Error('Spielstand ist nicht verfügbar.');
+   const vault=vaultSnap.val()||{};
+   const next=replace?part:{...oldState,...part};
+   if(JSON.stringify(next)===JSON.stringify(oldState)&&!Object.keys(extra).length)return;
+   const entry=makeUndoStep(oldState,vault,oldState.phase);
+   const history=pushUndo(vault._undo,entry);
+   // A multi-location update is all-or-nothing, including the undo snapshot.
+   await update(path('rooms',room),{'state':next,'vault/_undo':history,...extra});
+ });
+}
+async function setState(s){return commitHostState(s,{replace:true})}
+async function patchState(part){return commitHostState(part)}
+function syncHistoryListener(){
+ if(!C.room||!C.meta)return;
+ if(host()&&!C.historyWatcher){
+   C.historyWatcher=onValue(path('rooms',C.room,'vault','_undo'),snap=>{
+     const count=historyList(snap.val()).length;
+     if(count!==C.undoCount){C.undoCount=count;const control=document.querySelector('[data-action="undo-step"]');if(control){control.disabled=count===0}else render()}
+   },err=>console.warn('Undo history:',err));
+ }else if(!host()&&C.historyWatcher){
+   C.historyWatcher();C.historyWatcher=null;C.undoCount=0;
+ }
+}
+async function undoStep(){
+ if(!host()||!C.room)return;
+ const room=C.room;
+ return enqueueHostWrite(async()=>{
+   if(!host()||C.room!==room)throw new Error('Du bist nicht mehr Host.');
+   const [vaultSnap,stateSnap]=await Promise.all([get(path('rooms',room,'vault')),get(path('rooms',room,'state'))]);
+   const vault=vaultSnap.val()||{}, history=historyList(vault._undo);
+   if(!history.length)return toast('Es gibt noch keinen vorherigen Host-Schritt.');
+   const frame=history[history.length-1];
+   const current=stateSnap.val()||{};
+   const changedRound=current.rid!==frame.state.rid;
+   const unRevealing=Object.keys(current.reveals||{}).some(k=>current.reveals[k]&&frame.state.reveals?.[k]!==true);
+   const confirmation='Letzten Host-Schritt wirklich für ALLE zurücknehmen?\n\n'+
+     'Punkte und der sichtbare Spielstand werden zurückgesetzt. Bereits eingesendete Antworten und Stimmen bleiben gespeichert.'+
+     ((changedRound||unRevealing)?'\nACHTUNG: Bereits sichtbare Geheimnisse lassen sich nicht wieder unbekannt machen.':'')+
+     '\nEin früherer Countdown startet nach dem Zurücksetzen nicht automatisch neu.';
+   if(!confirm(confirmation))return;
+   const patch=undoRestoreUpdates(history,Object.keys(C.players||{}));
+   if(!patch)return;
+   await update(path('rooms',room),patch);
+   C.draft={};C.groupOverrides={};
+   toast('Vorheriger Schritt für alle wiederhergestellt.');
+ });
+}
 async function updatePlayer(fields){await update(path('rooms',C.room,'players',uid()),fields)}
 function syncRoundListener(){const s=C.state;if(!C.room||!s)return;const rid=s.rid||'',revealed=!!s.reveals?.[rid],key=rid+'-'+(revealed?'open':'closed');if(key===C.roundKey)return;C.roundWatchers.forEach(f=>{try{f()}catch{}});C.roundWatchers=[];C.roundKey=key;C.acks={};C.answers={};if(!rid)return;
  C.roundWatchers.push(onValue(path('rooms',C.room,'acks',rid),v=>{if(C.state?.rid!==rid)return;C.acks=v.val()||{};render();maybeAdvance()},e=>console.warn(errorMsg(e))));
@@ -221,7 +283,7 @@ setInterval(updateTimer,1000);
 // ---- Partiespiel wählen, Teilnehmer-Konstellation und Lobby ----
 async function chooseGame(game){if(!host()||!GAME_INFO[game])return;const setup={...defaultSetup,...(C.state?.setup||{})};if(game!=='same'&&game!=='hot')setup.teamCount=0;if(game==='hot'&&C.state?.game!==game)setup.rounds=2;if(game==='weak')setup.rounds=3;if(game==='jeo')setup.rounds=2;await patchState({game,setup});}
 async function configure(k,v){if(!host())return;const s=C.state;const setup={...defaultSetup,...(s.setup||{})};if(k==='teamCount')setup.teamCount=cap(v,0,Math.floor(allPlayers().length/2));if(k==='rounds')setup.rounds=cap(v,1,100);if(k==='timer')setup.timer=cap(v,0,300);if(k==='imposters')setup.imposters=cap(v,1,Math.max(1,allPlayers().length-2));await patchState({setup})}
-async function backLobby(){if(!host())return;if(C.state?.phase!=='finished'&&C.state?.phase!=='briefing'&&!confirm('Laufende Partie abbrechen und zur Lobby wechseln?'))return;await patchState({phase:'lobby',rid:'',deadline:0,briefingToken:null});for(const p of allPlayers()){try{await remove(path('rooms',C.room,'private',p.uid))}catch{}}}
+async function backLobby(){if(!host())return;if(C.state?.phase!=='finished'&&C.state?.phase!=='briefing'&&!confirm('Laufende Partie abbrechen und zur Lobby wechseln?'))return;const extra={};for(const p of allPlayers())extra[`private/${p.uid}`]=null;await commitHostState({phase:'lobby',rid:'',deadline:0,briefingToken:null},{extra});}
 
 async function prepareGame(){
  if(!host()||C.state?.phase!=='lobby')return;
@@ -259,9 +321,10 @@ async function nextSame(){const s=C.state;if(!host())return;if(s.round>=s.setup.
 function hotActor(s,turn){const ps=allPlayers().filter(p=>(s.participants||[]).includes(p.uid));const tc=Number(s.setup.teamCount||0);
  if(!tc){const giver=ps[(turn-1)%ps.length];return {giverUid:giver.uid,speakerUid:null,activeTeam:0,eligible:ps.filter(p=>p.uid!==giver.uid).map(p=>p.uid)}}
  const t=((turn-1)%tc)+1;const members=ps.filter(p=>Number(p.team)===t);const prior=Math.floor((turn-1)/tc);const giver=members[prior%members.length],others=members.filter(p=>p.uid!==giver.uid);const speaker=others[prior%others.length];return {giverUid:giver.uid,speakerUid:speaker.uid,activeTeam:t,eligible:[speaker.uid]}}
-async function startHotTurn(turn,base){const active=hotActor(base,turn),catId=pickFrom(HOT_CATEGORIES,base.history||[]),target=randomInt(1,10),rid=makeRid('hot');const state={...base,...active,round:turn,category:HOT_CATEGORIES[catId],history:[...(base.history||[]),catId],phase:'hot-clue',rid,deadline:base.setup.timer?Date.now()+Number(base.setup.timer)*1000:0,clue:'',target:null,cutAllowed:{},riskActive:{},breakdown:{},giverPoints:0};const patches={'state':state,'vault':{target},[`private/${active.giverUid}`]:{role:'giver',target,category:state.category}};
+async function startHotTurn(turn,base){const active=hotActor(base,turn),catId=pickFrom(HOT_CATEGORIES,base.history||[]),target=randomInt(1,10),rid=makeRid('hot');const state={...base,...active,round:turn,category:HOT_CATEGORIES[catId],history:[...(base.history||[]),catId],phase:'hot-clue',rid,deadline:base.setup.timer?Date.now()+Number(base.setup.timer)*1000:0,clue:'',target:null,cutAllowed:{},riskActive:{},breakdown:{},giverPoints:0};const patches={'vault/target':target};
+ for(const id of (base.participants||[]))patches[`private/${id}`]=id===active.giverUid?{role:'giver',target,category:state.category}:null;
 for(const p of allPlayers())if(p.uid!==active.giverUid)patches[`private/${p.uid}`]=null;
-await update(path('rooms',C.room),patches)}
+await commitHostState(state,{replace:true,extra:patches})}
 async function finishHotClue(){const s=C.state;if(!host()||s.phase!=='hot-clue')return;const old=await hostRevealPhase('hot-clue-reveal'),clue=String(old?.[s.giverUid]||'Kein Hinweis').trim();await patchState({phase:'hot-guess',rid:makeRid('hotguess'),clue,deadline:s.setup.timer?Date.now()+Number(s.setup.timer)*1000:0});}
 async function finishHotGuess(){const s=C.state;if(!host()||s.phase!=='hot-guess')return;const a=await hostRevealPhase('hot-reveal'),target=(await get(path('rooms',C.room,'vault','target'))).val();const tc=Number(s.setup.teamCount||0),breakdown={},awards={},points=[];
  if(tc){const guesser=s.speakerUid,key='team'+s.activeTeam;const answer=a[guesser]||null,risk=!!s.riskActive?.[key],score=hotPoints(target,answer,risk);breakdown[key]={guess:answer||'—',risk,points:score};awards[key]=score;}
@@ -278,8 +341,8 @@ async function handleRemoteAction(actor,action){const s=C.state;if(!host()||!s||
 }
 
 // ---- Imposter ----
-async function startImposterRound(n,base){const ids=base.participants||[],count=cap(base.setup.imposters,1,Math.max(1,ids.length-2)),imposters=shuffle(ids).slice(0,count),wordIdx=pickFrom(IMPOSTER_WORDS,base.history||[]),word=IMPOSTER_WORDS[wordIdx],state={...base,round:n,history:[...(base.history||[]),wordIdx],phase:'imp-clue',rid:makeRid('impclue'),deadline:base.setup.timer?Date.now()+Number(base.setup.timer)*1000:0,alive:ids,eliminated:{},impCount:count,hints:{},voteTally:{},runoff:0,guesser:null,word:null,imposters:null,winnerSide:null,outcome:''};const patches={state,vault:{word,imposters}};
- ids.forEach(id=>patches['private/'+id]=imposters.includes(id)?{role:'imposter'}:{role:'citizen',word});await update(path('rooms',C.room),patches)}
+async function startImposterRound(n,base){const ids=base.participants||[],count=cap(base.setup.imposters,1,Math.max(1,ids.length-2)),imposters=shuffle(ids).slice(0,count),wordIdx=pickFrom(IMPOSTER_WORDS,base.history||[]),word=IMPOSTER_WORDS[wordIdx],state={...base,round:n,history:[...(base.history||[]),wordIdx],phase:'imp-clue',rid:makeRid('impclue'),deadline:base.setup.timer?Date.now()+Number(base.setup.timer)*1000:0,alive:ids,eliminated:{},impCount:count,hints:{},voteTally:{},runoff:0,guesser:null,word:null,imposters:null,winnerSide:null,outcome:''};const patches={'vault/word':word,'vault/imposters':imposters};
+ ids.forEach(id=>patches['private/'+id]=imposters.includes(id)?{role:'imposter'}:{role:'citizen',word});await commitHostState(state,{replace:true,extra:patches})}
 async function finishImpClues(){const s=C.state;if(!host()||s.phase!=='imp-clue')return;const answers=await hostRevealPhase('imp-clue-reveal');await patchState({phase:'imp-clues',hints:answers,deadline:0});}
 async function startImpVote(){const s=C.state;if(!host())return;const candidates=s.phase==='imp-tie'?s.tiedCandidates:s.alive;
  if(!['imp-clues','imp-discuss','imp-tie'].includes(s.phase))return;
@@ -349,6 +412,7 @@ document.addEventListener('click',async e=>{const el=e.target.closest('[data-act
  case 'prepare-game':await prepareGame();break;
  case 'briefing-ready':await setBriefingReady();break;
  case 'briefing-start':await startGame();break;
+ case 'undo-step':await undoStep();break;
  case 'back-lobby':await backLobby();break;
  case 'submit-text':{
    const s=C.state;const valid=['same-answer','hot-clue','imp-clue','imp-guess'];if(!valid.includes(s?.phase))return;
