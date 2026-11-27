@@ -31,3 +31,16 @@ a{color:#b9ceff}strong{font-weight:850}h1,h2,h3,p{margin-top:0}h1,h2,h3{letter-s
 .briefing-players{display:grid;gap:8px}
 .briefing-player{display:flex;align-items:center;gap:10px;padding:8px 10px;background:var(--panel2);border:1px solid var(--border);border-radius:13px}
 @media(max-width:850px){.briefing-layout{grid-template-columns:1fr}}
+
+/* Phase 2 · Schritt 4: zugänglicher Avatar-Filter, kein externer Bilddienst */
+.avatar-label-row{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;margin-bottom:12px}
+.avatar-choice{display:inline-flex;align-items:center;gap:7px;border-radius:12px;background:#1f3152;border:1px solid #536e94;padding:5px 11px 5px 5px;font-weight:780;font-size:.78rem;color:#dfeafa}
+.avatar-choice .avatar{width:29px;height:29px;border-radius:9px}
+.avatar-categories{display:flex;gap:7px;flex-wrap:wrap;margin:0 0 10px}
+.avatar-filter{display:inline-flex;align-items:center;gap:7px;color:#c5d6f1;background:#192746;border:1px solid #3d547b;border-radius:99px;font-size:.78rem;font-weight:800;padding:8px 11px;min-height:36px}
+.avatar-filter span{font-size:.68rem;color:#95aaca}
+.avatar-filter.active{border-color:var(--cyan);background:#245d65;color:#f1fffc}
+.avatar-filter.active span{color:#d5fff3}
+.avatar-filter:hover{border-color:#95b9e9}
+.avatar-option[aria-pressed="true"]{border-color:#8bf5e6;box-shadow:0 0 0 2px #77e4d63b;background:#263e63}
+@media(max-width:620px){.avatar-categories{gap:5px}.avatar-filter{font-size:.71rem;padding:7px 9px}}
